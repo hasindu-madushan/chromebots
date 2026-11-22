@@ -45,11 +45,27 @@ async fn session_start(
         return Err(format!("project '{}' is not a directory", project));
     }
     let driver = agents::create_driver(&agent_id, &project).await?;
-    // wait for the TUI to be up before handing the session over
-    driver
-        .snapshot()
-        .await
-        .map_err(|e| format!("agent did not start: {e}"))?;
+    // don't hand the session over until the TUI rendered its first status
+    // footer — sends before that land in a half-initialized TUI and garble it
+    let mut ready = Err("agent did not become ready in 10s".to_string());
+    for _ in 0..100 {
+        match driver.snapshot().await {
+            Ok(s) if s.exited => {
+                ready = Err("agent exited during startup".into());
+                break;
+            }
+            Ok(s) if s.state.status != "unknown" => {
+                ready = Ok(());
+                break;
+            }
+            Ok(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
+            Err(e) => {
+                ready = Err(format!("agent did not start: {e}"));
+                break;
+            }
+        }
+    }
+    ready?;
     let id = store
         .insert(Session { driver })
         .await;
