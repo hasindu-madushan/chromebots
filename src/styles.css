@@ -405,19 +405,21 @@ input:focus {
   padding: 8px 12px;
   white-space: nowrap;
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.8;
   color: var(--dim);
+  min-width: 190px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
 
-.ring-wrap .tip b {
-  display: block;
-  color: var(--fg);
-  font-weight: 600;
+.tip-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
 }
 
-.ring-wrap .tip span {
-  display: block;
+.tip-row .v {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
 }
 
 .ring-wrap:hover .tip,

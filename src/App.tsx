@@ -14,6 +14,21 @@ import {
 
 const RECENTS_KEY = "grinder.recents";
 
+// agent-agnostic token formatting: parse "1.0M"/"5.5k"/"701" -> count, and back
+function parseTok(s: string | null): number | null {
+  if (!s) return null;
+  const m = s.trim().match(/^([\d.]+)\s*([kKmM]?)$/);
+  if (!m) return null;
+  const mult = m[2] === "M" || m[2] === "m" ? 1e6 : m[2] ? 1e3 : 1;
+  return Math.round(parseFloat(m[1]) * mult);
+}
+
+function fmtTok(n: number): string {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+  return String(n);
+}
+
 function loadRecents(): string[] {
   try {
     return JSON.parse(localStorage.getItem(RECENTS_KEY) ?? "[]");
@@ -270,20 +285,46 @@ export default function App() {
                 pct={st.context_pct}
                 tip={
                   <>
-                    <b>{st.model ?? "unknown model"}</b>
-                    <span>
-                      context {st.context_pct ?? "?"}% of {st.context_window ?? "?"} tokens
-                    </span>
-                    {st.tokens_in && (
-                      <span>
-                        ↑ {st.tokens_in} in · ↓ {st.tokens_out ?? "?"} out
+                    {st.context_pct !== null && st.context_pct !== undefined && (
+                      <span className="tip-row">
+                        <span className="k">context</span>
+                        <span className="v">
+                          {(() => {
+                            const win = parseTok(st.context_window);
+                            const used = win ? Math.round((win * st.context_pct) / 100) : null;
+                            return used && win
+                              ? `${fmtTok(used)}/${fmtTok(win)} (${st.context_pct}%)`
+                              : `${st.context_pct}%`;
+                          })()}
+                        </span>
                       </span>
                     )}
-                    {st.reasoning_tokens && <span>R {st.reasoning_tokens} reasoning</span>}
-                    {st.cache_pct !== null && st.cache_pct !== undefined && (
-                      <span>cache hit {st.cache_pct}%</span>
+                    {st.tokens_in && (
+                      <span className="tip-row">
+                        <span className="k">tokens</span>
+                        <span className="v">
+                          ↑ {st.tokens_in} · ↓ {st.tokens_out ?? "?"}
+                        </span>
+                      </span>
                     )}
-                    {st.cost && <span>last exchange {st.cost}</span>}
+                    {st.reasoning_tokens && (
+                      <span className="tip-row">
+                        <span className="k">reasoning</span>
+                        <span className="v">{st.reasoning_tokens}</span>
+                      </span>
+                    )}
+                    {st.cache_pct !== null && st.cache_pct !== undefined && (
+                      <span className="tip-row">
+                        <span className="k">cache</span>
+                        <span className="v">{st.cache_pct}%</span>
+                      </span>
+                    )}
+                    {st.cost && (
+                      <span className="tip-row">
+                        <span className="k">cost</span>
+                        <span className="v">{st.cost}</span>
+                      </span>
+                    )}
                   </>
                 }
               />
