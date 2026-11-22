@@ -152,45 +152,79 @@ fn extract(rows: &[(String, bool)], sent: &[String]) -> (Vec<ChatMessage>, Agent
             || is_status_line(line, cwd_re(), ctx_re());
         if let Some(kind) = in_tool {
             if is_noise {
-                in_tool = None;
-                continue;
-            }
-            match kind {
-                ToolKind::Bash => {
-                    if let Some(m) = msgs.last_mut() {
-                        if !trimmed.is_empty() {
-                            m.text.push('\n');
-                            m.text.push_str(trimmed);
-                        }
-                        if tool_took_re().is_match(trimmed) || m.text.lines().count() > 500 {
-                            // runaway guard: a malformed footer must not
-                            // swallow the rest of the transcript
-                            in_tool = None;
-                        }
-                    }
-                }
-                ToolKind::Read => {
-                    // header-only: pi elides the content; the first blank
-                    // (or any next structure) ends the block
+                // painted status footers land inside long tool output (the
+                // TUI redraws them every frame) and diff bodies can contain
+                // footer/hr-looking lines — never end a bash block on them;
+                // it closes on Took, a user turn, or the next tool header
+                if !matches!(kind, ToolKind::Bash) {
                     in_tool = None;
                 }
-                ToolKind::WriteEdit => {
-                    if trimmed.is_empty() {
-                        if tool_body_started {
-                            in_tool = None; // blank after body ends the block
+                continue;
+            }
+            let new_header = matches!(kind, ToolKind::Bash)
+                && !*italic
+                && !trimmed.is_empty()
+                && tool_kind(trimmed).is_some();
+            if !new_header {
+                match kind {
+                    ToolKind::Bash => {
+                        if !trimmed.is_empty() {
+                            // user sent a follow-up while the tool ran: the
+                            // echoed send ends the block, starts next turn
+                            let mut p = pending.clone();
+                            let mut q = queue.clone();
+                            if takes_user(trimmed, &mut p, &mut q) {
+                                pending = p;
+                                queue = q;
+                                msgs.push(ChatMessage {
+                                    role: "user".into(),
+                                    text: trimmed.to_string(),
+                                    thinking: false,
+                                    tool: false,
+                                });
+                                in_tool = None;
+                                continue;
+                            }
+                            if let Some(m) = msgs.last_mut() {
+                                m.text.push('\n');
+                                m.text.push_str(trimmed);
+                            }
+                            if tool_took_re().is_match(trimmed) {
+                                in_tool = None;
+                            } else if let Some(m) = msgs.last_mut() {
+                                if m.text.lines().count() > 500 {
+                                    // runaway guard: a malformed footer must
+                                    // not swallow the rest of the transcript
+                                    in_tool = None;
+                                }
+                            }
                         }
-                        // else: separator blank between header and body
-                    } else if let Some(m) = msgs.last_mut() {
-                        tool_body_started = true;
-                        m.text.push('\n');
-                        m.text.push_str(trimmed);
-                        if m.text.lines().count() > 500 {
-                            in_tool = None;
+                    }
+                    ToolKind::Read => {
+                        // header-only: pi elides the content; the first blank
+                        // (or any next structure) ends the block
+                        in_tool = None;
+                    }
+                    ToolKind::WriteEdit => {
+                        if trimmed.is_empty() {
+                            if tool_body_started {
+                                in_tool = None; // blank after body ends the block
+                            }
+                            // else: separator blank between header and body
+                        } else if let Some(m) = msgs.last_mut() {
+                            tool_body_started = true;
+                            m.text.push('\n');
+                            m.text.push_str(trimmed);
+                            if m.text.lines().count() > 500 {
+                                in_tool = None;
+                            }
                         }
                     }
                 }
+                continue;
             }
-            continue;
+            in_tool = None; // a fresh header ends an unclosed bash block; fall
+                            // through so this row opens the next tool
         }
         if !*italic {
             if let Some(kind) = tool_kind(trimmed) {
@@ -252,29 +286,12 @@ fn extract(rows: &[(String, bool)], sent: &[String]) -> (Vec<ChatMessage>, Agent
                 m.text.push('\n');
                 m.text.push_str(trimmed);
             }
-            _ => {
-                // plain commentary chunk directly before a thinking block is
-                // part of it: pi styles long reasoning inconsistently (first
-                // paragraph italic, rest plain), so the anchor is the italic
-                // row arriving, not the fragment's own style
-                if *italic {
-                    if let Some(prev) = msgs.last_mut() {
-                        if !prev.tool && !prev.thinking && prev.role == "assistant" && !prev.text.is_empty()
-                        {
-                            prev.text.push_str(if had_blank { "\n\n" } else { "\n" });
-                            prev.text.push_str(trimmed);
-                            prev.thinking = true;
-                            continue;
-                        }
-                    }
-                }
-                msgs.push(ChatMessage {
-                    role: role.into(),
-                    text: trimmed.to_string(),
-                    thinking: *italic,
-                    tool: false,
-                })
-            }
+            _ => msgs.push(ChatMessage {
+                role: role.into(),
+                text: trimmed.to_string(),
+                thinking: *italic,
+                tool: false,
+            }),
         }
     }
     (msgs, state)
@@ -569,76 +586,55 @@ mod tests {
     }
 
     #[test]
-    fn plain_fragment_before_thinking_folds_into_it() {
-        // live shape: tool -> plain fragment -> italic thinking -> tool -> plain answer
+    fn diff_noise_lines_do_not_close_bash_tool() {
+        // a git diff of grinder's own source contains footer-regex lines with
+        // braille chars; the TUI wraps them into rows that LOOK like painted
+        // status footers — they must not end the block before the real Took
         let rows = vec![
-            ("why is bold undetectable".into(), false),
+            ("diff the repo".into(), false),
             ("".into(), false),
-            ("$ grep -ri bold/italic src".into(), false),
+            ("$ git diff (timeout 30000s)".into(), false),
             ("".into(), false),
-            ("Took 0.5s".into(), false),
-            ("".into(), false),
-            ("Now I can answer accurately.".into(), false),
-            ("".into(), false),
-            ("1. Bold text: vt100 fully parses SGR attributes per cell".into(), true),
-            ("so the current helpers only surface plain text".into(), true),
-            ("".into(), false),
-            ("$ sed -n 140,200p screen.rs".into(), false),
-            ("".into(), false),
-            ("Took 0.2s".into(), false),
-            ("".into(), false),
-            ("Clear picture now. Answer:".into(), false),
-            ("".into(), false),
-            ("Bold and font size cannot be detected from a TUI grid.".into(), false),
-        ];
-        let sent = vec!["why is bold undetectable".to_string()];
-        let (msgs, _) = extract(&rows, &sent);
-        for (i, m) in msgs.iter().enumerate() {
-            println!("{i}: thinking={} tool={} {}", m.thinking, m.tool, &m.text[..m.text.len().min(60)]);
-        }
-        let thinking: Vec<_> = msgs.iter().filter(|m| m.thinking).collect();
-        assert_eq!(thinking.len(), 1);
-        assert!(
-            thinking[0].text.contains("Now I can answer accurately."),
-            "fragment not folded into thinking: {:?}",
-            thinking[0].text
-        );
-        assert!(thinking[0].text.contains("1. Bold text"));
-        // plain answer after the last tool must stay visible text, not fold
-        let texts: Vec<_> = msgs
-            .iter()
-            .filter(|m| !m.thinking && !m.tool && m.role == "assistant")
-            .collect();
-        assert_eq!(texts.len(), 2, "plain answer groups lost: {:?}", texts);
-        assert!(texts[1].text.contains("cannot be detected"));
-    }
-
-    #[test]
-    fn all_plain_after_tool_stays_answer_not_folded() {
-        // live twtest7 capture: model emitted prose reasoning with NO italic
-        // rows at all — pi renders it as text, so grinder must too (no
-        // thinking anchor to fold into)
-        let rows = vec![
-            ("run echo hi and explain".into(), false),
-            ("".into(), false),
-            ("$ echo hi".into(), false),
+            ("+    static FOOTER: &str = \"...".into(), false),
+            ("⠹⠸⠼⠴⠦⠧⠇⠏".into(), false), // wrapped footer_re source line
+            ("+    let x = 1;".into(), false),
             ("".into(), false),
             ("Took 0.1s".into(), false),
             ("".into(), false),
-            ("The command echo hi was executed and produced the output hi.".into(), false),
-            ("".into(), false),
-            ("Let me consider what happened here in detail.".into(), false),
-            ("".into(), false),
-            ("So, the short answer: The output was hi, exactly as expected.".into(), false),
+            ("Done.".into(), false),
         ];
-        let sent = vec!["run echo hi and explain".to_string()];
+        let sent = vec!["diff the repo".to_string()];
         let (msgs, _) = extract(&rows, &sent);
+        let tools: Vec<_> = msgs.iter().filter(|m| m.tool).collect();
+        assert_eq!(tools.len(), 1, "tool split by noise row: {:?}", msgs);
+        assert!(tools[0].text.contains("Took 0.1s"), "Took not in block: {:?}", tools[0].text);
         let texts: Vec<_> = msgs
             .iter()
             .filter(|m| !m.thinking && !m.tool && m.role == "assistant")
             .collect();
-        assert_eq!(texts.len(), 3, "plain prose wrongly folded: {:?}", msgs);
-        assert!(msgs.iter().all(|m| !m.thinking));
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].text, "Done.");
+    }
+
+    #[test]
+    fn unclosed_bash_block_ends_at_next_tool_header() {
+        let rows = vec![
+            ("run both".into(), false),
+            ("".into(), false),
+            ("$ git status (timeout 30000s)".into(), false), // Took never rendered
+            ("".into(), false),
+            ("modified: src/App.tsx".into(), false),
+            ("$ git diff (timeout 30000s)".into(), false),
+            ("".into(), false),
+            ("+ code".into(), false),
+            ("".into(), false),
+            ("Took 1s".into(), false),
+        ];
+        let sent = vec!["run both".to_string()];
+        let (msgs, _) = extract(&rows, &sent);
+        let tools: Vec<_> = msgs.iter().filter(|m| m.tool).collect();
+        assert_eq!(tools.len(), 2, "second header swallowed: {:?}", msgs);
+        assert!(tools[1].text.contains("Took 1s"));
     }
 
     #[test]
