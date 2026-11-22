@@ -27,6 +27,28 @@ function saveRecent(path: string) {
   localStorage.setItem(RECENTS_KEY, JSON.stringify(recents));
 }
 
+function ContextRing({ pct, tip }: { pct: number | null; tip: React.ReactNode }) {
+  const C = 2 * Math.PI * 7;
+  const p = Math.max(0, Math.min(100, pct ?? 0));
+  return (
+    <span className="ring-wrap" tabIndex={0}>
+      <svg width="18" height="18" viewBox="0 0 18 18">
+        <circle cx="9" cy="9" r="7" className="ring-track" />
+        <circle
+          cx="9"
+          cy="9"
+          r="7"
+          className={`ring-fill ${p >= 80 ? "hot" : ""}`}
+          strokeDasharray={C}
+          strokeDashoffset={C * (1 - p / 100)}
+          transform="rotate(-90 9 9)"
+        />
+      </svg>
+      <span className="tip">{tip}</span>
+    </span>
+  );
+}
+
 export default function App() {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [project, setProject] = useState<string | null>(null);
@@ -38,8 +60,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
 
-  const screenRef = useRef<HTMLPreElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const screenRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     detectAgents().then(setAgents).catch((e) => setError(String(e)));
@@ -144,28 +166,10 @@ export default function App() {
             ←
           </button>
           <span className="agent">pi</span>
-          {st?.model && <span className="chip">{st.model}</span>}
-          {st?.thinking && st.thinking !== "off" && (
-            <span className="chip dim">{st.thinking}</span>
-          )}
-          {st?.context_pct !== null && st?.context_pct !== undefined && (
-            <span className="chip dim">
-              ctx {st.context_pct}%/{st.context_window ?? ""}
-            </span>
-          )}
-          {st?.tokens_in && st?.tokens_out && (
-            <span className="chip dim" title="last exchange tokens">
-              ↑{st.tokens_in} ↓{st.tokens_out}
-              {st.cost ? ` ${st.cost}` : ""}
-            </span>
-          )}
           <span className="spacer" />
           <span className={`status ${st?.status ?? "unknown"}`}>
             {st?.status === "working" ? "● working" : st?.status === "idle" ? "○ idle" : "· ?"}
           </span>
-          <button className="ghost" onClick={() => key("ctrl+p")} title="Cycle model (Ctrl+P)">
-            model ⇄
-          </button>
           <button className="ghost" onClick={() => key("escape")} title="Interrupt (Esc)">
             esc
           </button>
@@ -198,18 +202,65 @@ export default function App() {
             {error}
           </div>
         )}
-        <footer>
-          <input
+        <footer className="composer">
+          <textarea
             ref={inputRef}
             autoFocus
-            placeholder={`message pi — working in ${project}`}
+            rows={2}
+            placeholder="type a message for pi"
             value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && send()}
+            onChange={(e) => {
+              setInput(e.target.value);
+              const el = e.target;
+              el.style.height = "auto";
+              el.style.height = Math.min(el.scrollHeight, 160) + "px";
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
           />
-          <button onClick={send} disabled={!input.trim()}>
-            send
-          </button>
+          <div className="composer-row">
+            <span className="spacer" />
+            <button
+              className="ghost model-btn"
+              onClick={() => key("ctrl+p")}
+              title="cycle model (ctrl+p)"
+            >
+              {st?.model ?? "model"}
+              {st?.thinking && st.thinking !== "off" && (
+                <span className="thinking-level"> · {st.thinking}</span>
+              )}
+            </button>
+            {st && (
+              <ContextRing
+                pct={st.context_pct}
+                tip={
+                  <>
+                    <b>{st.model ?? "unknown model"}</b>
+                    <span>
+                      context {st.context_pct ?? "?"}% of {st.context_window ?? "?"} tokens
+                    </span>
+                    {st.tokens_in && (
+                      <span>
+                        ↑ {st.tokens_in} in · ↓ {st.tokens_out ?? "?"} out
+                      </span>
+                    )}
+                    {st.reasoning_tokens && <span>R {st.reasoning_tokens} reasoning</span>}
+                    {st.cache_pct !== null && st.cache_pct !== undefined && (
+                      <span>cache hit {st.cache_pct}%</span>
+                    )}
+                    {st.cost && <span>last exchange {st.cost}</span>}
+                  </>
+                }
+              />
+            )}
+            <button className="send" onClick={send} disabled={!input.trim()} title="send (Enter)">
+              ↑
+            </button>
+          </div>
         </footer>
       </div>
     );

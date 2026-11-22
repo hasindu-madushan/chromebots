@@ -249,7 +249,7 @@ impl Grid {
                     }
                 }
             }
-            buf.push_str(&text);
+            buf.push_str(if row.wrapped() { text.trim_end() } else { &text });
             if !row.wrapped() {
                 flush(&mut out, &mut buf, &mut styled, &mut total);
             }
