@@ -62,6 +62,7 @@ export default function App() {
 
   const screenRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const stickRef = useRef(true); // autoscroll only while user is at the bottom
 
   useEffect(() => {
     detectAgents().then(setAgents).catch((e) => setError(String(e)));
@@ -83,11 +84,37 @@ export default function App() {
     };
   }, [sessionId]);
 
-  // autoscroll
+  // autoscroll: only while the user is pinned to the bottom AND the
+  // transcript actually changed; a wheel-up unsticks instantly (native
+  // listener — don't depend on React scroll events firing)
+  const lastSigRef = useRef("");
   useEffect(() => {
     const el = screenRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const last = snap?.messages.at(-1);
+    const sig = `${snap?.messages.length ?? 0}:${last?.text.length ?? 0}`;
+    if (sig !== lastSigRef.current) {
+      lastSigRef.current = sig;
+      if (stickRef.current) el.scrollTop = el.scrollHeight;
+    }
   }, [snap]);
+
+  useEffect(() => {
+    const el = screenRef.current;
+    if (!el) return;
+    const unstick = (e: WheelEvent) => {
+      if (e.deltaY < 0) stickRef.current = false;
+    };
+    el.addEventListener("wheel", unstick, { passive: true });
+    return () => el.removeEventListener("wheel", unstick);
+  }, [sessionId]);
+
+  const onChatScroll = useCallback(() => {
+    const el = screenRef.current;
+    if (!el) return;
+    // re-stick only when genuinely back at the bottom
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 120;
+  }, []);
 
   const pickFolder = useCallback(async () => {
     const dir = await open({ directory: true });
@@ -119,16 +146,20 @@ export default function App() {
     setSnap(null);
   }, [sessionId]);
 
-  const send = useCallback(async () => {
-    const text = input.trim();
-    if (!text || !sessionId) return;
-    setInput("");
-    try {
-      await sessionSend(sessionId, text);
-    } catch (e) {
-      setError(String(e));
-    }
-  }, [input, sessionId]);
+  const send = useCallback(
+    async (textArg?: string) => {
+      const text = (textArg ?? input).trim();
+      if (!text || !sessionId) return;
+      setInput("");
+      stickRef.current = true; // new turn: follow the output again
+      try {
+        await sessionSend(sessionId, text);
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [input, sessionId],
+  );
 
   const key = useCallback(
     async (k: string) => {
@@ -174,7 +205,7 @@ export default function App() {
             esc
           </button>
         </header>
-        <main className="chat" ref={screenRef}>
+        <main className="chat" ref={screenRef} onScroll={onChatScroll}>
           {(snap?.messages ?? []).map((m, i) =>
             m.tool ? (
               <details key={i} className="msg tool">
@@ -257,7 +288,7 @@ export default function App() {
                 }
               />
             )}
-            <button className="send" onClick={send} disabled={!input.trim()} title="send (Enter)">
+            <button className="send" onClick={() => send()} disabled={!input.trim()} title="send (Enter)">
               ↑
             </button>
           </div>

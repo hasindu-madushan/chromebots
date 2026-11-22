@@ -252,12 +252,29 @@ fn extract(rows: &[(String, bool)], sent: &[String]) -> (Vec<ChatMessage>, Agent
                 m.text.push('\n');
                 m.text.push_str(trimmed);
             }
-            _ => msgs.push(ChatMessage {
-                role: role.into(),
-                text: trimmed.to_string(),
-                thinking: *italic,
-                tool: false,
-            }),
+            _ => {
+                // plain commentary chunk directly before a thinking block is
+                // part of it: pi styles long reasoning inconsistently (first
+                // paragraph italic, rest plain), so the anchor is the italic
+                // row arriving, not the fragment's own style
+                if *italic {
+                    if let Some(prev) = msgs.last_mut() {
+                        if !prev.tool && !prev.thinking && prev.role == "assistant" && !prev.text.is_empty()
+                        {
+                            prev.text.push_str(if had_blank { "\n\n" } else { "\n" });
+                            prev.text.push_str(trimmed);
+                            prev.thinking = true;
+                            continue;
+                        }
+                    }
+                }
+                msgs.push(ChatMessage {
+                    role: role.into(),
+                    text: trimmed.to_string(),
+                    thinking: *italic,
+                    tool: false,
+                })
+            }
         }
     }
     (msgs, state)
@@ -549,6 +566,79 @@ mod tests {
         assert!(msgs[2].tool, "tool not detected: {:?}", msgs[2]);
         assert!(msgs[3].thinking, "post-tool reasoning became text: {:?}", msgs[3]);
         assert!(!msgs[4].thinking && !msgs[4].tool);
+    }
+
+    #[test]
+    fn plain_fragment_before_thinking_folds_into_it() {
+        // live shape: tool -> plain fragment -> italic thinking -> tool -> plain answer
+        let rows = vec![
+            ("why is bold undetectable".into(), false),
+            ("".into(), false),
+            ("$ grep -ri bold/italic src".into(), false),
+            ("".into(), false),
+            ("Took 0.5s".into(), false),
+            ("".into(), false),
+            ("Now I can answer accurately.".into(), false),
+            ("".into(), false),
+            ("1. Bold text: vt100 fully parses SGR attributes per cell".into(), true),
+            ("so the current helpers only surface plain text".into(), true),
+            ("".into(), false),
+            ("$ sed -n 140,200p screen.rs".into(), false),
+            ("".into(), false),
+            ("Took 0.2s".into(), false),
+            ("".into(), false),
+            ("Clear picture now. Answer:".into(), false),
+            ("".into(), false),
+            ("Bold and font size cannot be detected from a TUI grid.".into(), false),
+        ];
+        let sent = vec!["why is bold undetectable".to_string()];
+        let (msgs, _) = extract(&rows, &sent);
+        for (i, m) in msgs.iter().enumerate() {
+            println!("{i}: thinking={} tool={} {}", m.thinking, m.tool, &m.text[..m.text.len().min(60)]);
+        }
+        let thinking: Vec<_> = msgs.iter().filter(|m| m.thinking).collect();
+        assert_eq!(thinking.len(), 1);
+        assert!(
+            thinking[0].text.contains("Now I can answer accurately."),
+            "fragment not folded into thinking: {:?}",
+            thinking[0].text
+        );
+        assert!(thinking[0].text.contains("1. Bold text"));
+        // plain answer after the last tool must stay visible text, not fold
+        let texts: Vec<_> = msgs
+            .iter()
+            .filter(|m| !m.thinking && !m.tool && m.role == "assistant")
+            .collect();
+        assert_eq!(texts.len(), 2, "plain answer groups lost: {:?}", texts);
+        assert!(texts[1].text.contains("cannot be detected"));
+    }
+
+    #[test]
+    fn all_plain_after_tool_stays_answer_not_folded() {
+        // live twtest7 capture: model emitted prose reasoning with NO italic
+        // rows at all — pi renders it as text, so grinder must too (no
+        // thinking anchor to fold into)
+        let rows = vec![
+            ("run echo hi and explain".into(), false),
+            ("".into(), false),
+            ("$ echo hi".into(), false),
+            ("".into(), false),
+            ("Took 0.1s".into(), false),
+            ("".into(), false),
+            ("The command echo hi was executed and produced the output hi.".into(), false),
+            ("".into(), false),
+            ("Let me consider what happened here in detail.".into(), false),
+            ("".into(), false),
+            ("So, the short answer: The output was hi, exactly as expected.".into(), false),
+        ];
+        let sent = vec!["run echo hi and explain".to_string()];
+        let (msgs, _) = extract(&rows, &sent);
+        let texts: Vec<_> = msgs
+            .iter()
+            .filter(|m| !m.thinking && !m.tool && m.role == "assistant")
+            .collect();
+        assert_eq!(texts.len(), 3, "plain prose wrongly folded: {:?}", msgs);
+        assert!(msgs.iter().all(|m| !m.thinking));
     }
 
     #[test]
