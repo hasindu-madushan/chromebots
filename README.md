@@ -58,6 +58,21 @@ against the installed pi: spawn → scrape → shutdown, and a full ticket flow
 - `src/` — React UI (project picker; ticket sidebar + create/view forms)
 - `src-tauri/src/agents/` — `AgentDriver` trait, agent catalog, pi driver
 - `src-tauri/src/db.rs` — SQLite store (tickets, comments, settings)
-- `src-tauri/src/tickets.rs` — ticket runner: prompt wrapper, turn watch,
+- `src-tauri/src/tickets.rs` — ticket runner: prompt wrapper, turn watch,3
   status.md harvest
 - `src-tauri/src/lib.rs` — Tauri commands
+
+
+
+now we need to implement a bots concept to the grinder. bots are powered by underline agent provider like (pi, claude code). there
+should be a new form to create a bot, like ticket creation. each bot has a name, responsiblity, prompt (generated with name and
+responsiblity), a model, reasoning effort, tools (selection via checkbox) and avatar (should have a set of default avatars that
+selects randomly, and user can provide one as well, store in db as bytes). we store user created bot data in db. and when creating a
+ticket user actually assing a bot (not a aget tool like now). and we executing a ticket we provide system prompt via append prompt
+and model via --model command line argumens to the pi command like discussed above. (the model selection should use the
+--list-models and show the list to select in bot create/edit). and remember those are for pi so keep things abstract. and also we
+have a hardcoded bot called "Boss"  this is the dfault general bot comes with the grinder and also responsible for initial setups and
+everything. so here we had system prompt generation and auto tool selection based on the responsebility for creaating new bots this
+shold be done by the Boss agent and this is done using a internal dynamic ticket. those internal tickets are same as a regular
+tickets but not visible to user (save with a flag). a user should be able to create a bot via a ticket as wel (like "create a bot for ....").
+so it can ask to save it to a markdown with front matter or json and read it (same for prompt generation for manual creation).

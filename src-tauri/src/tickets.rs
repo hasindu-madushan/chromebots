@@ -1,5 +1,5 @@
 use crate::agents;
-use crate::db::Db;
+use crate::db::{Db, Ticket};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -196,40 +196,17 @@ async fn run_ticket(id: String, db: Arc<Db>, cancel: Arc<AtomicBool>) {
         let _ = db.add_comment(id, "system", &msg);
         let _ = db.set_ticket_status(id, "failed");
     };
-    let driver = match agents::create_driver(&t.agent, &t.project).await {
+    let (agent, opts) = match launch_options(&db, &t.bot) {
+        Ok(o) => o,
+        Err(e) => return fail(e, &db, &id),
+    };
+    let driver = match agents::create_driver(&agent, &t.project, &opts).await {
         Ok(d) => d,
         Err(e) => return fail(e, &db, &id),
     };
     if let Err(e) = wait_ready(driver.as_ref()).await {
         let _ = driver.shutdown().await;
         return fail(e, &db, &id);
-    }
-    // optional model/reasoning override via pi's /model command
-    if let Some(m) = &t.model {
-        match send_and_wait(
-            driver.as_ref(),
-            &format!("/model {m}"),
-            &cancel,
-            std::time::Duration::from_secs(120),
-            |_| {},
-        )
-        .await
-        {
-            Ok(None) => {}
-            Ok(Some(err)) => {
-                let _ = driver.shutdown().await;
-                return fail(format!("/model {m}: {err}"), &db, &id);
-            }
-            Err(e) if e == "cancelled" => {
-                let _ = driver.shutdown().await;
-                let _ = db.set_ticket_status(&id, "cancelled");
-                return;
-            }
-            Err(e) => {
-                let _ = driver.shutdown().await;
-                return fail(format!("/model {m}: {e}"), &db, &id);
-            }
-        }
     }
     let live = |s: &agents::DriverState| {
         let _ = db.set_ticket_live(
@@ -290,6 +267,9 @@ async fn run_ticket(id: String, db: Arc<Db>, cancel: Arc<AtomicBool>) {
                 let _ = db.add_comment(&id, "agent", &body);
             }
             let _ = db.set_ticket_status(&id, &status);
+            if status == "done" {
+                import_bot_def(&t, &db).await;
+            }
         }
         None => fail(
             "agent finished but grinder/tickets/…/status.md was not written".to_string(),
@@ -299,9 +279,120 @@ async fn run_ticket(id: String, db: Arc<Db>, cancel: Arc<AtomicBool>) {
     }
 }
 
+/// Bot -> (agent id, provider-agnostic launch settings). The bot's prompt is
+/// appended to the agent's own instructions. Boss is the exception: its prompt
+/// is built here and it runs with the agent's own default tool selection.
+fn launch_options(db: &Db, bot_id: &str) -> Result<(String, agents::LaunchOptions), String> {
+    let bot = crate::bots::get(db, bot_id)?;
+    let is_boss = bot.id == crate::bots::BOSS_ID;
+    Ok((
+        bot.agent.clone(),
+        agents::LaunchOptions {
+            model: bot.model.clone(),
+            thinking: bot.reasoning.clone(),
+            tools: if is_boss { None } else { Some(bot.tools.clone()) },
+            system_prompt: Some(if is_boss {
+                crate::bots::boss_prompt(db, &bot.agent)
+            } else {
+                bot.prompt.clone()
+            }),
+        },
+    ))
+}
+
+/// Parse the `bot.md` an agent wrote for ticket `t`: an omitted `tools` line
+/// resolves to the agent's real defaults, unknown tool names are dropped.
+/// Returns the definition and the dropped names.
+pub async fn read_bot_def(db: &Db, t: &Ticket) -> Result<(crate::db::Bot, Vec<String>), String> {
+    let designer = crate::bots::get(db, &t.bot)?;
+    let known = agents::tools(&designer.agent, &t.project).await?;
+    let text = std::fs::read_to_string(crate::bots::bot_def_path(&t.project, &t.id))
+        .map_err(|_| "no bot definition was written for this ticket".to_string())?;
+    let mut def =
+        crate::bots::parse_bot_md(&text, &designer.agent, &agents::default_tools(&known))?;
+    let dropped = crate::bots::unknown_tools(&def.tools, &known);
+    def.tools.retain(|t| known.iter().any(|k| &k.id == t));
+    Ok((def, dropped))
+}
+
+/// A finished user ticket may carry `bot.md`: a bot the agent designed.
+/// Internal tickets leave the file for the UI to read instead.
+async fn import_bot_def(t: &Ticket, db: &Db) {
+    if t.internal {
+        return;
+    }
+    if !crate::bots::bot_def_path(&t.project, &t.id).exists() {
+        return;
+    }
+    let msg = match read_bot_def(db, t).await {
+        Ok((def, dropped)) => {
+            let mut msg = match db.import_bot(&def) {
+                Ok(b) => format!("Bot '{}' saved", b.name),
+                Err(e) => format!("bot.md ignored: {e}"),
+            };
+            if !dropped.is_empty() {
+                msg.push_str(&format!("; ignored unknown tools: {}", dropped.join(", ")));
+            }
+            msg
+        }
+        Err(e) => format!("bot.md ignored: {e}"),
+    };
+    let _ = db.add_comment(&t.id, "system", &msg);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tmp_db() -> Db {
+        let path = std::env::temp_dir().join(format!(
+            "grinder-launch-{}-{:x}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        Db::open(&path).unwrap()
+    }
+
+    #[test]
+    fn launch_options_follow_the_bot() {
+        let db = tmp_db();
+        let bot = db
+            .save_bot(&crate::db::Bot {
+                id: String::new(),
+                name: "t".into(),
+                responsibility: String::new(),
+                prompt: "be terse".into(),
+                agent: "pi".into(),
+                scope: "global".into(),
+                projects: vec![],
+                model: Some("a/b".into()),
+                reasoning: Some("high".into()),
+                tools: vec!["grep".into()],
+                avatar: "x".as_bytes().to_vec(),
+                created_at: 0,
+                updated_at: 0,
+            })
+            .unwrap();
+        let (agent, o) = launch_options(&db, &bot.id).unwrap();
+        assert_eq!(agent, "pi");
+        assert_eq!(o.tools.as_deref(), Some(&["grep".to_string()][..]));
+        assert_eq!(o.model.as_deref(), Some("a/b"));
+        assert_eq!(o.thinking.as_deref(), Some("high"));
+        assert_eq!(o.system_prompt.as_deref(), Some("be terse"));
+
+        // Boss: prompt built here, agent default tools, only agent/model configurable
+        let (_, o) = launch_options(&db, "boss").unwrap();
+        assert_eq!(o.tools, None, "Boss runs with the agent's default tools");
+        assert!(o.system_prompt.as_deref().unwrap().starts_with("You are Boss"));
+        assert_eq!(o.model, None);
+        crate::bots::set_boss(&db, "pi", Some("x/y")).unwrap();
+        assert_eq!(launch_options(&db, "boss").unwrap().1.model.as_deref(), Some("x/y"));
+        assert!(launch_options(&db, "missing").is_err());
+        assert!(launch_options(&db, "missing").is_err());
+    }
 
     #[test]
     fn prompt_contains_task_and_file_target() {
@@ -351,8 +442,8 @@ mod tests {
                 "Create a file named hi.txt containing the single word hi, then finish.
                 This task text spans multiple lines
                 to exercise bracketed paste.",
-                "pi",
-                None,
+                "boss",
+                false,
             )
             .unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -366,5 +457,41 @@ mod tests {
         assert!(status_file(&done.project, &done.id).exists(), "status.md missing");
         assert!(dir.join("hi.txt").exists(), "agent never created hi.txt");
         assert!(!db.comments(&t.id).unwrap().is_empty(), "no agent comment");
+    }
+
+    /// Boss designs a bot end to end (costs one LLM call). Run explicitly:
+    /// cargo test --lib e2e_bot_design -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_bot_design() {
+        use crate::db::Db;
+        let dir = std::env::temp_dir().join("grinder-e2e-bot");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(Db::open(&dir.join("test.db")).unwrap());
+        let t = db
+            .create_ticket(
+                dir.to_str().unwrap(),
+                "design bot greeter",
+                &crate::bots::design_task("Greeter", "Greets the user warmly and asks how their day is going"),
+                "boss",
+                true,
+            )
+            .unwrap();
+        run_ticket(t.id.clone(), db.clone(), Arc::new(AtomicBool::new(false))).await;
+        let done = db.ticket(&t.id).unwrap();
+        for c in db.comments(&t.id).unwrap() {
+            println!("[{}] {}", c.author, c.text);
+        }
+        assert_eq!(done.status, "done", "design ticket did not finish cleanly");
+        let text = std::fs::read_to_string(crate::bots::bot_def_path(&done.project, &done.id))
+            .expect("Boss did not write bot.md");
+        println!("--- bot.md ---\n{text}");
+        let (def, _) = read_bot_def(&db, &done).await.unwrap();
+        assert_eq!(def.name.to_lowercase(), "greeter");
+        assert!(!def.prompt.is_empty());
+        assert!(def.model.is_none(), "the model is the user's choice, Boss must not set it");
+        // whatever Boss decided must survive the parse (empty = no tools)
+        println!("parsed tools: {:?}", def.tools);
+        assert!(db.bots_for(None).unwrap().is_empty(), "internal ticket must not import a bot");
     }
 }

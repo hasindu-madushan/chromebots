@@ -1,8 +1,34 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Modal } from "./Modal";
+import piLogo from "./assets/agent-pi.svg";
+import claudeCodeLogo from "./assets/agent-claude-code.png";
+import opencodeLogo from "./assets/agent-opencode.png";
+import hermesLogo from "./assets/agent-hermes.png";
+import openclawLogo from "./assets/agent-openclaw.svg";
+import codexLogo from "./assets/codex-color.svg";
+
+const AGENT_ICONS: Record<string, string> = {
+  pi: piLogo,
+  "claude-code": claudeCodeLogo,
+  opencode: opencodeLogo,
+  hermes: hermesLogo,
+  openclaw: openclawLogo,
+  codex: codexLogo,
+};
+
+function AgentIcon({ id, label }: { id: string; label: string }) {
+  const src = AGENT_ICONS[id];
+  return src ? (
+    <img className="agent-ico" data-agent={id} src={src} alt="" />
+  ) : (
+    <span className="agent-ico agent-ico-fallback">{label[0]?.toUpperCase()}</span>
+  );
+}
 import {
   AgentInfo,
+  Bot,
+  BotOptions,
   Comment,
   Ticket,
   ticketCancel,
@@ -10,12 +36,19 @@ import {
   ticketGet,
   ticketList,
   ticketSubmit,
+  ticketBotDef,
   detectAgents,
   createProject,
   cloneProject,
   recentProjects,
   getLastProject,
   openProject,
+  botsList,
+  botSave,
+  bossSave,
+  botDelete,
+  botOptions,
+  botGenerate,
   ProjectInfo,
 } from "./api";
 
@@ -75,6 +108,42 @@ const STATUS_LABEL: Record<string, string> = {
 
 function StatusDot({ status }: { status: string }) {
   return <span className={`dot ${status}`} title={STATUS_LABEL[status] ?? status} />;
+}
+
+/* ---------------- avatars: image bytes -> data URL, shown in a round frame ---------------- */
+
+const MAX_AVATAR_BYTES = 512 * 1024;
+const pickAvatar = (avatars: number[][]): number[] =>
+  avatars[Math.floor(Math.random() * avatars.length)] ?? [];
+
+function sniffMime(u: Uint8Array): string {
+  const head = new TextDecoder().decode(u.subarray(0, 64));
+  if (u[0] === 0x89 && u[1] === 0x50) return "image/png";
+  if (u[0] === 0xff && u[1] === 0xd8) return "image/jpeg";
+  if (head.startsWith("GIF8")) return "image/gif";
+  if (head.startsWith("RIFF")) return "image/webp";
+  if (head.startsWith("<?xml") || head.includes("<svg")) return "image/svg+xml";
+  return "application/octet-stream";
+}
+
+function avatarUrl(bytes: number[]): string {
+  const u = Uint8Array.from(bytes);
+  let bin = "";
+  for (let i = 0; i < u.length; i += 0x8000)
+    bin += String.fromCharCode(...u.subarray(i, i + 0x8000));
+  return `data:${sniffMime(u)};base64,${btoa(bin)}`;
+}
+
+// `agent` adds a small icon of the agent provider (pi, claude code, …) in the
+// bottom-right corner.
+function Avatar({ bytes, size = 16, agent }: { bytes: number[]; size?: number; agent?: string }) {
+  const url = useMemo(() => avatarUrl(bytes), [bytes]);
+  return (
+    <span className={`avatar ${agent ? "with-agent" : ""}`} style={{ width: size, height: size }}>
+      {url && <img src={url} alt="" />}
+      {agent && <AgentIcon id={agent} label={agent} />}
+    </span>
+  );
 }
 
 function ContextRing({ pct }: { pct: number | null }) {
@@ -198,6 +267,7 @@ function ProjectPicker({ onOpen }: { onOpen: (path: string) => void }) {
         <h2>Agents</h2>
         {agents.map((a) => (
           <div key={a.id} className={`agent-row ${a.enabled ? "" : "disabled"}`}>
+            <AgentIcon id={a.id} label={a.label} />
             <span className="name">{a.label}</span>
             <span className="dim">{a.enabled ? a.note : "coming soon"}</span>
           </div>
@@ -298,20 +368,21 @@ function ProjectPicker({ onOpen }: { onOpen: (path: string) => void }) {
 
 function NewTicket({
   project,
-  agents,
+  bots,
   onCreated,
 }: {
   project: string;
-  agents: AgentInfo[];
+  bots: Bot[];
   onCreated: (t: Ticket) => void;
 }) {
-  const enabled = agents.filter((a) => a.enabled);
   const [title, setTitle] = useState("");
   const [task, setTask] = useState("");
-  const [agent, setAgent] = useState(enabled[0]?.id ?? "pi");
-  const [model, setModel] = useState("");
+  const [bot, setBot] = useState("boss");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // keep the choice valid if the bot list changes underneath the form
+  const validBot = bots.some((b) => b.id === bot) ? bot : (bots[0]?.id ?? "boss");
 
   const create = useCallback(
     async (andSubmit: boolean) => {
@@ -319,7 +390,7 @@ function NewTicket({
       setBusy(true);
       setError(null);
       try {
-        const t = await ticketCreate(project, title, task, agent, model || null);
+        const t = await ticketCreate(project, title, task, validBot);
         if (andSubmit) await ticketSubmit(t.id);
         onCreated(t);
       } catch (e) {
@@ -328,7 +399,7 @@ function NewTicket({
         setBusy(false);
       }
     },
-    [project, title, task, agent, model, busy, onCreated],
+    [project, title, task, validBot, busy, onCreated],
   );
 
   return (
@@ -353,26 +424,24 @@ function NewTicket({
           onChange={(e) => setTask(e.target.value)}
         />
       </div>
+      <div className="field">
+        <label className="field-label">Bot</label>
+        <div className="agent-cards bot-cards">
+          {bots.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              className={`agent-card ${validBot === b.id ? "selected" : ""}`}
+              title={b.responsibility}
+              onClick={() => setBot(b.id)}
+            >
+              <Avatar bytes={b.avatar} size={28} agent={b.agent} />
+              <span>{b.name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="form-row">
-        <div className="field">
-          <label className="field-label">Agent</label>
-          <select value={agent} onChange={(e) => setAgent(e.target.value)}>
-            {enabled.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="field">
-          <label className="field-label">Model (optional)</label>
-          <input
-            placeholder="e.g. glm-5.3-flash"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-          />
-        </div>
-        <span className="spacer" />
         <button
           onClick={() => create(false)}
           disabled={!title.trim() || !task.trim() || busy}
@@ -398,7 +467,7 @@ function NewTicket({
 
 /* ---------------- ticket detail ---------------- */
 
-function TicketDetail({ ticket: initial }: { ticket: Ticket }) {
+function TicketDetail({ ticket: initial, bot }: { ticket: Ticket; bot: string }) {
   const [ticket, setTicket] = useState(initial);
   const [comments, setComments] = useState<Comment[]>([]);
   const [busy, setBusy] = useState(false);
@@ -480,11 +549,8 @@ function TicketDetail({ ticket: initial }: { ticket: Ticket }) {
       </div>
       <div className="detail-body" ref={bodyRef}>
         <div className="task">
-          <div className="task-label">task · {ticket.agent} · {fmtTime(ticket.created_at)}</div>
+          <div className="task-label">task · {bot} · {fmtTime(ticket.created_at)}</div>
           <div className="task-text">{ticket.task}</div>
-          {ticket.model && (
-            <div className="dim meta">model override: {ticket.model}</div>
-          )}
         </div>
         {comments.map((c) => (
           <div key={c.id} className={`comment ${c.author}`}>
@@ -506,21 +572,493 @@ function TicketDetail({ ticket: initial }: { ticket: Ticket }) {
   );
 }
 
+/* ---------------- bot scope (global | project) ---------------- */
+
+const projectName = (path: string) =>
+  path.replaceAll("\\", "/").split("/").filter(Boolean).pop() ?? path;
+
+/**
+ * Scope picker. Candidates = recently opened projects plus whatever the bot
+ * already names, so an assignment to an older or currently missing project is
+ * never dropped just because it is not in the recency list.
+ */
+function BotScope({
+  scope,
+  projects,
+  onChange,
+}: {
+  scope: Bot["scope"];
+  projects: string[];
+  onChange: (scope: Bot["scope"], projects: string[]) => void;
+}) {
+  const [recent, setRecent] = useState<ProjectInfo[]>([]);
+  useEffect(() => {
+    recentProjects().then(setRecent).catch(() => {});
+  }, []);
+
+  const candidates = useMemo(() => {
+    const m = new Map<string, boolean>(); // path -> folder exists
+    for (const p of recent) m.set(p.path, true);
+    for (const p of projects) if (!m.has(p)) m.set(p, false);
+    return [...m].sort((a, b) => projectName(a[0]).localeCompare(projectName(b[0])));
+  }, [recent, projects]);
+
+  const toggle = (path: string) =>
+    onChange(
+      "project",
+      projects.includes(path) ? projects.filter((p) => p !== path) : [...projects, path],
+    );
+
+  return (
+    <div className="field">
+      <label className="field-label">Scope</label>
+      <div className="scope-row">
+        {(["global", "project"] as const).map((s) => (
+          <button
+            key={s}
+            type="button"
+            className={`scope-opt ${scope === s ? "selected" : ""}`}
+            onClick={() => onChange(s, s === "global" ? [] : projects)}
+          >
+            {s === "global" ? "Global" : "Project"}
+          </button>
+        ))}
+        <span className="dim scope-hint">
+          {scope === "global"
+            ? "available in every project"
+            : "available only in the selected projects"}
+        </span>
+      </div>
+      {scope === "project" && (
+        <div className="scope-projects">
+          {candidates.length === 0 && (
+            <div className="dim">no projects yet — open a project first</div>
+          )}
+          {candidates.map(([path, exists]) => (
+            <label key={path} className="scope-project" title={path}>
+              <input
+                type="checkbox"
+                checked={projects.includes(path)}
+                onChange={() => toggle(path)}
+              />
+              <span>{projectName(path)}</span>
+              {!exists && <span className="dim">(folder not found)</span>}
+            </label>
+          ))}
+          {candidates.length > 0 && projects.length === 0 && (
+            <div className="dim scope-hint">
+              belongs to no project yet — pick at least one for it to show up
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- bot form (new / edit / Boss: agent + model only) ---------------- */
+
+function BotForm({
+  project,
+  bot,
+  agents,
+  onSaved,
+  onDeleted,
+  onCancel,
+}: {
+  project: string;
+  bot: Bot | null; // null = new
+  agents: AgentInfo[];
+  onSaved: (b: Bot) => void;
+  onDeleted: () => void;
+  onCancel: () => void;
+}) {
+  // Boss is hard-coded: only its agent and model can be changed.
+  const isBoss = bot?.id === "boss";
+  const enabled = agents.filter((a) => a.enabled);
+  const [agent, setAgent] = useState(bot?.agent ?? enabled[0]?.id ?? "pi");
+  const [options, setOptions] = useState<BotOptions | null>(null);
+  const [name, setName] = useState(bot?.name ?? "");
+  const [responsibility, setResponsibility] = useState(bot?.responsibility ?? "");
+  const [prompt, setPrompt] = useState(bot?.prompt ?? "");
+  const [model, setModel] = useState(bot?.model ?? "");
+  const [reasoning, setReasoning] = useState(bot?.reasoning ?? "");
+  const [tools, setTools] = useState<string[]>([]);
+  const [avatar, setAvatar] = useState<number[]>(bot?.avatar ?? []);
+  const [scope, setScope] = useState<Bot["scope"]>(bot?.scope ?? "project");
+  const [projects, setProjects] = useState<string[]>(
+    bot ? bot.projects : project ? [project] : [],
+  );
+  const [busy, setBusy] = useState(false);
+  // internal "design bot" ticket Boss is running for this form
+  const [generating, setGenerating] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // What this agent really offers (probed by the backend). A new bot starts
+  // from the agent's default tools and a random default avatar.
+  useEffect(() => {
+    let alive = true;
+    botOptions(agent, project)
+      .then((o) => {
+        if (!alive) return;
+        setOptions(o);
+        if (!bot) {
+          setTools(o.tools.filter((t) => t.default).map((t) => t.id));
+          setAvatar((a) => (a.length ? a : pickAvatar(o.avatars)));
+        }
+      })
+      .catch((e) => alive && setError(String(e)));
+    return () => {
+      alive = false;
+    };
+    // `bot` only seeds the form once; it must not re-run on every parent poll.
+  }, [agent, project]);
+
+  // poll the design ticket; when done, pull its bot.md into the form
+  useEffect(() => {
+    if (!generating) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const [t, comments] = await ticketGet(generating);
+        // keep polling: not started yet or still running
+        if (!alive || t.status === "draft" || t.status === "in_progress") return;
+        if (t.status !== "done") {
+          setGenerating(null);
+          return setError(`design ${t.status}: ${comments.at(-1)?.text ?? ""}`);
+        }
+        const def = await ticketBotDef(generating);
+        if (!alive) return;
+        setPrompt(def.prompt);
+        setTools(def.tools); // Boss decides: empty = no tools
+        setReasoning(def.reasoning ?? "");
+        // clear last: it re-runs this effect, whose cleanup sets alive = false
+        setGenerating(null);
+      } catch (e) {
+        if (alive) {
+          setGenerating(null);
+          setError(String(e));
+        }
+      }
+    };
+    poll();
+    const h = setInterval(poll, 1500);
+    return () => {
+      alive = false;
+      clearInterval(h);
+    };
+  }, [generating]);
+
+  const generate = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setGenerating((await botGenerate(project, name, responsibility)).id);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [project, name, responsibility]);
+
+  const save = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = isBoss
+        ? await bossSave(agent, model || null)
+        : await botSave(
+            {
+              id: bot?.id ?? "",
+              name,
+              responsibility,
+              prompt,
+              agent,
+              model: model || null,
+              reasoning: reasoning || null,
+              tools,
+              scope,
+              projects,
+              avatar,
+              created_at: 0,
+              updated_at: 0,
+            },
+            project,
+          );
+      onSaved(saved);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [isBoss, bot, name, responsibility, prompt, agent, model, reasoning, tools, scope, projects, avatar, project, onSaved]);
+
+  const remove = useCallback(async () => {
+    if (!bot) return;
+    setBusy(true);
+    try {
+      await botDelete(bot.id);
+      onDeleted();
+    } catch (e) {
+      setError(String(e));
+      setBusy(false);
+    }
+  }, [bot, onDeleted]);
+
+  const upload = async (f: File | undefined) => {
+    if (!f) return;
+    if (f.size > MAX_AVATAR_BYTES) return setError("image is too large (max 512 KB)");
+    try {
+      setAvatar(Array.from(new Uint8Array(await f.arrayBuffer())));
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const canSave =
+    isBoss || (name.trim().length > 0 && prompt.trim().length > 0 && avatar.length > 0);
+  // keep the current value selectable even if the agent's list does not name it
+  const models = [...new Set([model, ...(options?.models ?? [])].filter(Boolean))];
+  // ...but do not pretend it is one the agent offers (e.g. invented by the LLM)
+  const unknownModel =
+    model && options && options.models.length > 0 && !options.models.includes(model) ? model : null;
+  return (
+    <div className="detail bot-form">
+      <h2>{bot ? (isBoss ? "Boss (built-in)" : "Edit Bot") : "New Bot"}</h2>
+      <div className="bot-head">
+        <Avatar bytes={avatar} size={64} />
+        {!isBoss && options && (
+          <>
+            <button onClick={() => setAvatar(pickAvatar(options.avatars))}>randomize</button>
+            <label className="file-btn">
+              upload image…
+              <input
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => upload(e.target.files?.[0])}
+              />
+            </label>
+          </>
+        )}
+      </div>
+      {!isBoss && (
+        <BotScope
+          scope={scope}
+          projects={projects}
+          onChange={(s, p) => {
+            setScope(s);
+            setProjects(p);
+          }}
+        />
+      )}
+      {!isBoss && (
+        <>
+          <div className="field">
+            <label className="field-label">Name</label>
+            <input value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="field">
+            <div className="field-label row">
+              <span>Responsibility</span>
+              <button
+                className="ghost"
+                onClick={generate}
+                disabled={busy || !!generating || !name.trim() || !responsibility.trim()}
+              >
+                {generating ? "Boss is designing…" : "generate prompt & tools"}
+              </button>
+            </div>
+            <textarea
+              rows={2}
+              placeholder="what is this bot for?"
+              value={responsibility}
+              onChange={(e) => setResponsibility(e.target.value)}
+            />
+          </div>
+        </>
+      )}
+      <div className="field">
+        <label className="field-label">Agent</label>
+        <div className="agent-cards">
+          {agents.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              className={`agent-card ${agent === a.id ? "selected" : ""}`}
+              disabled={!a.enabled}
+              title={a.enabled ? a.note : "coming soon"}
+              onClick={() => setAgent(a.id)}
+            >
+              <AgentIcon id={a.id} label={a.label} />
+              <span>{a.label}</span>
+              {!a.enabled && <span className="soon">soon</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="form-row">
+        <div className="field">
+          <label className="field-label">Model</label>
+          <select value={model} onChange={(e) => setModel(e.target.value)}>
+            <option value="">agent default</option>
+            {models.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+          {unknownModel && (
+            <div className="error" onClick={() => setModel("")} title="click to use the agent default">
+              {unknownModel} is not offered by {agent} — click to use the default
+            </div>
+          )}
+        </div>
+        {!isBoss && (
+          <div className="field">
+            <label className="field-label">Reasoning Effort</label>
+            <select value={reasoning} onChange={(e) => setReasoning(e.target.value)}>
+              <option value="">agent default</option>
+              {options?.reasoning.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+      {options?.error && <div className="dim meta">{options.error}</div>}
+      {!isBoss && (
+        <>
+          <div className="field">
+            <label className="field-label">System Prompt</label>
+            <textarea
+              className="prompt-input"
+              placeholder="appended to the agent's own instructions"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label">
+              Tools {tools.length === 0 && <span className="dim">(none)</span>}
+            </label>
+            <div className="tool-grid">
+              {options?.tools.map((t) => (
+                <label key={t.id} className="tool-check" title={t.label}>
+                  <input
+                    type="checkbox"
+                    checked={tools.includes(t.id)}
+                    onChange={(e) =>
+                      setTools(e.target.checked ? [...tools, t.id] : tools.filter((x) => x !== t.id))
+                    }
+                  />
+                  {t.id}
+                </label>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+      <div className="form-row">
+        {bot && !isBoss && (
+          <button onClick={remove} disabled={busy}>
+            delete
+          </button>
+        )}
+        <span className="spacer" />
+        <button onClick={onCancel}>close</button>
+        <button className="primary" onClick={save} disabled={!canSave || busy}>
+          save
+        </button>
+      </div>
+      {error && (
+        <div className="error" onClick={() => setError(null)}>
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ---------------- main ticket app ---------------- */
+
+type Sel =
+  | { kind: "ticket"; id: string }
+  | { kind: "new-ticket" }
+  | { kind: "bot"; id: string }
+  | { kind: "new-bot" };
 
 function TicketApp({
   project,
   tickets,
+  bots,
   agents,
+  onBotsChanged,
   onSwitch,
 }: {
   project: string;
   tickets: Ticket[];
+  bots: Bot[];
   agents: AgentInfo[];
+  onBotsChanged: () => void;
   onSwitch: () => void;
 }) {
-  const [selected, setSelected] = useState<{ id: string; isNew: boolean } | null>(null);
+  const [selected, setSelected] = useState<Sel | null>(null);
   const name = project.split(/[\\/]/).filter(Boolean).pop() ?? project;
+  const isActive = (kind: Sel["kind"], id?: string) => {
+    if (!selected || selected.kind !== kind) return false;
+    return (
+      id === undefined ||
+      (selected.kind !== "new-ticket" && selected.kind !== "new-bot" && selected.id === id)
+    );
+  };
+
+  let main: ReactNode;
+  if (!selected) {
+    main = (
+      <div className="detail empty-state">
+        <div className="dim">select a ticket or create one</div>
+      </div>
+    );
+  } else if (selected.kind === "new-ticket") {
+    main = (
+      <NewTicket
+        project={project}
+        bots={bots}
+        onCreated={(t) => setSelected({ kind: "ticket", id: t.id })}
+      />
+    );
+  } else if (selected.kind === "ticket") {
+    const t = tickets.find((x) => x.id === selected.id);
+    main = t ? (
+      <TicketDetail ticket={t} bot={bots.find((b) => b.id === t.bot)?.name ?? t.bot} />
+    ) : null;
+  } else {
+    const bot = selected.kind === "bot" ? (bots.find((b) => b.id === selected.id) ?? null) : null;
+    main = bot || selected.kind === "new-bot" ? (
+      <BotForm
+        key={bot?.id ?? "new"}
+        project={project}
+        bot={bot}
+        agents={agents}
+        onSaved={(b) => {
+          onBotsChanged();
+          setSelected({ kind: "bot", id: b.id });
+        }}
+        onDeleted={() => {
+          onBotsChanged();
+          setSelected(null);
+        }}
+        onCancel={() => setSelected(null)}
+      />
+    ) : (
+      <div className="detail empty-state">
+        <div className="dim">bot not found</div>
+      </div>
+    );
+  }
 
   return (
     <div className="app shell">
@@ -535,12 +1073,39 @@ function TicketApp({
         </div>
         <div className="tickets-head">
           <h2>
+            Bots ({bots.length})
+          </h2>
+          <button
+            className="icon-btn"
+            title="new bot"
+            onClick={() => setSelected({ kind: "new-bot" })}
+          >
+            +
+          </button>
+        </div>
+        <ul className="ticket-list bots-list">
+          {bots.map((b) => (
+            <li
+              key={b.id}
+              className={isActive("bot", b.id) ? "active" : ""}
+              onClick={() => setSelected({ kind: "bot", id: b.id })}
+              title={b.responsibility}
+            >
+              <div className="t-row">
+                <Avatar bytes={b.avatar} size={32} agent={b.agent} />
+                <span className="t-title">{b.name}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+        <div className="tickets-head">
+          <h2>
             Tickets ({tickets.length})
           </h2>
           <button
             className="icon-btn"
             title="new ticket"
-            onClick={() => setSelected({ id: "", isNew: true })}
+            onClick={() => setSelected({ kind: "new-ticket" })}
           >
             +
           </button>
@@ -549,8 +1114,8 @@ function TicketApp({
           {tickets.map((t) => (
             <li
               key={t.id}
-              className={selected && !selected.isNew && selected.id === t.id ? "active" : ""}
-              onClick={() => setSelected({ id: t.id, isNew: false })}
+              className={isActive("ticket", t.id) ? "active" : ""}
+              onClick={() => setSelected({ kind: "ticket", id: t.id })}
             >
               <div className="t-row">
                 <StatusDot status={t.status} />
@@ -570,24 +1135,7 @@ function TicketApp({
           {tickets.length === 0 && <li className="dim empty">no tickets yet</li>}
         </ul>
       </aside>
-      <main>
-        {selected?.isNew ? (
-          <NewTicket
-            project={project}
-            agents={agents}
-            onCreated={(t) => setSelected({ id: t.id, isNew: false })}
-          />
-        ) : selected ? (
-          (() => {
-            const t = tickets.find((x) => x.id === selected.id);
-            return t ? <TicketDetail ticket={t} /> : null;
-          })()
-        ) : (
-          <div className="detail empty-state">
-            <div className="dim">select a ticket or create one</div>
-          </div>
-        )}
-      </main>
+      <main>{main}</main>
     </div>
   );
 }
@@ -595,13 +1143,22 @@ function TicketApp({
 export default function App() {
   const [project, setProject] = useState<string | null>(null);
   const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [bots, setBots] = useState<Bot[]>([]);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    detectAgents().then(setAgents).catch(() => {});
+    detectAgents().then(setAgents).catch((e) => setError(String(e)));
   }, []);
+  // the bot list depends on the open project: global bots + its scoped ones
+  const refreshBots = useCallback(
+    () => botsList(project).then(setBots).catch((e) => setError(String(e))),
+    [project],
+  );
+  useEffect(() => {
+    refreshBots();
+  }, [refreshBots]);
 
   // auto-open last project
   useEffect(() => {
@@ -647,7 +1204,14 @@ export default function App() {
   if (!project) return <ProjectPicker onOpen={openProj} />;
   return (
     <>
-      <TicketApp project={project} tickets={tickets} agents={agents} onSwitch={switchProject} />
+      <TicketApp
+        project={project}
+        tickets={tickets}
+        bots={bots}
+        agents={agents}
+        onBotsChanged={refreshBots}
+        onSwitch={switchProject}
+      />
       {error && (
         <div className="error floating" onClick={() => setError(null)}>
           {error}
