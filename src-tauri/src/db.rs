@@ -19,7 +19,7 @@ fn ensure_column(conn: &Connection, table: &str, col: &str, decl: &str) -> rusql
     conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {decl}"))
 }
 
-/// All grinder data: tickets, comments, bots, settings (e.g. last project).
+/// All chromebots data: tickets, comments, bots, settings (e.g. last project).
 /// One connection behind a std mutex — short ops, no contention to speak of.
 // ponytail: single global connection; pool only if profile shows contention.
 pub struct Db(Mutex<Connection>);
@@ -644,7 +644,7 @@ mod tests {
     #[test]
     fn scoped_bot_outlives_its_project() {
         let dir = std::env::temp_dir().join(format!(
-            "grinder-gone-{}-{:x}",
+            "chromebots-gone-{}-{:x}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -685,7 +685,7 @@ mod tests {
     #[test]
     fn migrations_add_bot_scope_to_an_old_db() {
         let path = std::env::temp_dir().join(format!(
-            "grinder-oldbots-{}-{:x}",
+            "chromebots-oldbots-{}-{:x}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -716,7 +716,7 @@ mod tests {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "grinder-test-{}-{}-{:x}.db",
+            "chromebots-test-{}-{}-{:x}.db",
             std::process::id(),
             n,
             now()
@@ -809,7 +809,7 @@ mod tests {
     /// must open, migrate and keep its tickets.
     #[test]
     fn migrates_pre_bot_db() {
-        let path = std::env::temp_dir().join(format!("grinder-migrate-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("chromebots-migrate-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let old = Connection::open(&path).unwrap();
         old.execute_batch(

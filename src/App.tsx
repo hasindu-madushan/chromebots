@@ -213,7 +213,7 @@ function ProjectPicker({ onOpen }: { onOpen: (path: string) => void }) {
   return (
     <div className="app home">
       <header>
-        <h1>grinder</h1>
+        <h1>chromebots</h1>
         <span className="dim">ticket harness for coding agents</span>
       </header>
 

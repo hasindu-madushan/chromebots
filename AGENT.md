@@ -1,4 +1,4 @@
-# grinder — agent notes
+# chromebots — agent notes
 
 Tauri 2 ticket harness for coding agents. Tickets go in, an agent works, a
 result comes back. No chat UI. Phase 1 targets **pi** only.
@@ -48,10 +48,10 @@ cute fox in several palettes; Boss wears a top hat) — no emoji, no asset files
 Submit → bot → `LaunchOptions` → spawn agent CLI in a PTY (pi:
 `--model`, `--thinking`, `--tools`/`--no-tools`, `--append-system-prompt <tmpfile>`)
 → type task (bracketed paste) → watch for working→idle → agent reports by
-writing `grinder/tickets/<id>/status.md` (frontmatter
+writing `chromebots/tickets/<id>/status.md` (frontmatter
 `status: done|blocked|failed`) → stored as comment, ticket updated.
 
-If the agent also wrote `grinder/tickets/<id>/bot.md` (frontmatter `name`,
+If the agent also wrote `chromebots/tickets/<id>/bot.md` (frontmatter `name`,
 `responsibility`, `tools`, `model`, `reasoning` + body = prompt), it is
 imported as a bot, upserted by name. Ask Boss for that in a normal ticket
 ("create a bot for …").
@@ -72,7 +72,7 @@ draft, the form polls the ticket and reads it back with `ticket_bot_def`
   (empty = no tools); "default tools" is resolved by the caller from the probe,
   never by the driver.
 - Shutdown is PID-based (`taskkill /PID <pid> /T /F`), never by image name.
-- pi is auto-detected from PATH; grinder never installs it.
+- pi is auto-detected from PATH; chromebots never installs it.
 - Don't edit `vendor/` unless upstream is broken; drop it if upstream fixes land.
 - Frontend talks to Rust only through `src/api.ts`.
 - No all-capital titles (no `text-transform: uppercase` on titles) unless

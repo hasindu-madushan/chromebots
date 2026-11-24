@@ -52,7 +52,7 @@ mod tests {
 
     fn app() -> (App, String) {
         let dir = std::env::temp_dir().join(format!(
-            "grinder-submit-{}-{:x}",
+            "chromebots-submit-{}-{:x}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -60,7 +60,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let db = db::Db::open(&dir.join("grinder.db")).unwrap();
+        let db = db::Db::open(&dir.join("chromebots.db")).unwrap();
         let app = App {
             db: std::sync::Arc::new(db),
             runners: std::sync::Arc::new(tickets::Runners::new()),
@@ -172,7 +172,7 @@ async fn clone_project(app: State<'_, App>, url: String, parent: String) -> Resu
     if which::which("git").is_err() {
         return Err("git was not found on PATH".into());
     }
-    // repo name from url: .../grinder.git -> grinder
+    // repo name from url: .../chromebots.git -> chromebots
     let name = url
         .rsplit(|c: char| c == '/' || c == '\\')
         .next()
@@ -304,7 +304,7 @@ async fn bot_options(
 }
 
 /// Boss designs a bot (system prompt, tools, model) for the bot form: runs as
-/// a hidden ticket that writes `grinder/tickets/<id>/bot.md`; the form reads
+/// a hidden ticket that writes `chromebots/tickets/<id>/bot.md`; the form reads
 /// it back with `ticket_bot_def` once the ticket is done.
 #[tauri::command]
 async fn bot_generate(
@@ -447,7 +447,7 @@ pub fn run() {
                 .app_data_dir()
                 .expect("no app data dir");
             std::fs::create_dir_all(&dir).ok();
-            let db = Arc::new(db::Db::open(&dir.join("grinder.db")).expect("db open failed"));
+            let db = Arc::new(db::Db::open(&dir.join("chromebots.db")).expect("db open failed"));
             app_handle.manage(App {
                 db,
                 runners: Arc::new(tickets::Runners::new()),
@@ -475,7 +475,7 @@ pub fn run() {
             ticket_cancel,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building grinder");
+        .expect("error while building chromebots");
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
             use tauri::Manager;

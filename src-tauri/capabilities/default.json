@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "grinder main window",
+  "description": "chromebots main window",
   "windows": ["main"],
   "permissions": ["core:default", "dialog:default"]
 }

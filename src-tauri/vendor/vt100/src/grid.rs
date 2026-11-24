@@ -1,6 +1,6 @@
 use crate::term::BufWrite as _;
 
-/// grinder addition: a logical line with style flags used for scraping.
+/// chromebots addition: a logical line with style flags used for scraping.
 #[derive(Clone, Debug)]
 pub struct MarkedRow {
     pub text: String,
@@ -215,7 +215,7 @@ impl Grid {
         }
     }
 
-    /// grinder addition: scrollback rows followed by the live grid rows,
+    /// chromebots addition: scrollback rows followed by the live grid rows,
     /// newline-joined. Unlike write_contents (viewport only), nothing that
     /// scrolled off is lost.
     pub fn full_contents(&self) -> String {
@@ -234,7 +234,7 @@ impl Grid {
         contents
     }
 
-    /// grinder addition: like full_contents, but each logical line is paired
+    /// chromebots addition: like full_contents, but each logical line is paired
     /// with whether its visible cells contain a significant italic fraction
     /// (pi renders model reasoning in italics, but the span can reset at
     /// wrap/chunk boundaries, so any strong minority counts).

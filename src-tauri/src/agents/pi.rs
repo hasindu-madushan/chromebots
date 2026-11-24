@@ -11,7 +11,7 @@ const ROWS: u16 = 40;
 
 /// Extension loaded with `-e` for one headless run: writes the session's real
 /// tool set (built-ins + the user's extensions, pi's actual default selection)
-/// to $GRINDER_TOOLS_OUT, then exits. pi has no CLI/RPC command for this.
+/// to $CHROMEBOTS_TOOLS_OUT, then exits. pi has no CLI/RPC command for this.
 const TOOL_PROBE: &str = r#"
 import fs from "node:fs";
 export default function (pi) {
@@ -24,7 +24,7 @@ export default function (pi) {
         label: (t.description || t.name).split("\n")[0].replace(/^#+\s*/, "").slice(0, 80),
         default: active.has(t.name),
       }));
-    fs.writeFileSync(process.env.GRINDER_TOOLS_OUT, JSON.stringify(tools));
+    fs.writeFileSync(process.env.CHROMEBOTS_TOOLS_OUT, JSON.stringify(tools));
     process.exit(0);
   });
 }
@@ -36,8 +36,8 @@ pub async fn probe_tools(cwd: &str) -> StdResult<Vec<ToolInfo>, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let probe = std::env::temp_dir().join(format!("grinder-tools-probe-{stamp:x}.mjs"));
-    let out = std::env::temp_dir().join(format!("grinder-tools-{stamp:x}.json"));
+    let probe = std::env::temp_dir().join(format!("chromebots-tools-probe-{stamp:x}.mjs"));
+    let out = std::env::temp_dir().join(format!("chromebots-tools-{stamp:x}.json"));
     std::fs::write(&probe, TOOL_PROBE).map_err(|e| format!("failed to write tool probe: {e}"))?;
     // pi is an npm shim (pi.cmd) on Windows — CreateProcessW can't run .cmd
     // files directly, so go through cmd there.
@@ -51,7 +51,7 @@ pub async fn probe_tools(cwd: &str) -> StdResult<Vec<ToolInfo>, String> {
         .args(["--mode", "rpc", "--no-session", "--no-mcp", "-e"])
         .arg(&probe)
         .current_dir(cwd)
-        .env("GRINDER_TOOLS_OUT", &out)
+        .env("CHROMEBOTS_TOOLS_OUT", &out)
         .kill_on_drop(true);
     let child = cmd.spawn().map_err(|e| format!("failed to run pi: {e}"))?;
     let output = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output())
@@ -183,7 +183,7 @@ impl PiDriver {
         let mut sys_file = None;
         if let Some(p) = opts.system_prompt.as_deref().filter(|p| !p.trim().is_empty()) {
             let path = std::env::temp_dir().join(format!(
-                "grinder-sys-{}.md",
+                "chromebots-sys-{}.md",
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_nanos())
@@ -376,7 +376,7 @@ mod tests {
                 thinking: Some("low".into()),
                 tools: tools.as_deref().map(|t| t.iter().map(|s| s.to_string()).collect()),
                 system_prompt: Some(
-                    "You are grinder test bot.\nLine with \"quotes\" and $pecial chars.".into(),
+                    "You are chromebots test bot.\nLine with \"quotes\" and $pecial chars.".into(),
                 ),
             };
             let d = PiDriver::spawn(env!("CARGO_MANIFEST_DIR"), &opts)

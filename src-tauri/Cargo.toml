@@ -1,11 +1,11 @@
 [package]
-name = "grinder"
+name = "chromebots"
 version = "0.1.0"
 edition = "2024"
-description = "grinder — meta harness for coding agents"
+description = "chromebots — meta harness for coding agents"
 
 [lib]
-name = "grinder_lib"
+name = "chromebots_lib"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

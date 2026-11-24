@@ -115,7 +115,7 @@ pub struct Terminal {
     exited: Arc<Mutex<Option<i32>>>,
     /// The child process.
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
-    /// Raw output bytes received so far (grinder addition).
+    /// Raw output bytes received so far (chromebots addition).
     output_log: Arc<std::sync::Mutex<Vec<u8>>>,
 }
 
@@ -179,7 +179,7 @@ impl Terminal {
         let exited = Arc::new(Mutex::new(None));
         let exited_clone = exited.clone();
 
-        // Raw output log for transcript extraction (grinder addition).
+        // Raw output log for transcript extraction (chromebots addition).
         let output_log = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
         let log_clone = output_log.clone();
 
@@ -242,7 +242,7 @@ impl Terminal {
         })
     }
 
-    /// Raw output bytes received so far, tail-capped at ~2 MiB (grinder addition).
+    /// Raw output bytes received so far, tail-capped at ~2 MiB (chromebots addition).
     pub async fn output_log(&self) -> Vec<u8> {
         self.output_log.lock().unwrap().clone()
     }
@@ -253,14 +253,14 @@ impl Terminal {
         Screen::from_vt100(parser.screen())
     }
 
-    /// Full text: live viewport plus scrollback, newline-joined (grinder
+    /// Full text: live viewport plus scrollback, newline-joined (chromebots
     /// addition — used for chat transcript extraction).
     pub async fn full_text(&self) -> String {
         let parser = self.parser.lock().await;
         parser.screen().full_contents()
     }
 
-    /// Like full_text, each line paired with italic/red flags (grinder
+    /// Like full_text, each line paired with italic/red flags (chromebots
     /// addition — pi renders reasoning in italics and errors in red).
     pub async fn full_rows_marked(&self) -> Vec<vt100::MarkedRow> {
         let parser = self.parser.lock().await;
@@ -434,7 +434,7 @@ impl Terminal {
         exited.is_some()
     }
 
-    /// The spawned process id, if known (grinder addition).
+    /// The spawned process id, if known (chromebots addition).
     pub async fn pid(&self) -> Option<u32> {
         let child = self.child.lock().await;
         child.process_id()

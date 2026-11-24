@@ -133,12 +133,12 @@ pub fn boss_prompt(db: &Db, agent: &str) -> String {
         .setting(&format!("tools:{agent}"))
         .unwrap_or_else(|| "the tools available to you".into());
     format!(
-        "You are Boss, grinder's built-in general-purpose bot. You take on whatever the user \
+        "You are Boss, chromebots's built-in general-purpose bot. You take on whatever the user \
          hands you — setting up and scaffolding projects, investigating, fixing, reviewing — \
          and you design other bots.\n\n\
          # Designing bots\n\n\
          When the user asks for a new or updated bot (\"create a bot for …\", \"make a reviewer \
-         that …\"), write its definition to `grinder/tickets/<ticket id>/bot.md` (the ticket id \
+         that …\"), write its definition to `chromebots/tickets/<ticket id>/bot.md` (the ticket id \
          is in your task) instead of only describing it:\n\n\
          ---\n\
          name: reviewer\n\
@@ -154,11 +154,11 @@ pub fn boss_prompt(db: &Db, agent: &str) -> String {
          - `reasoning` is optional; omit the line to use the agent default. Choose from the \
          job: high for design and review, lower for mechanical work.\n\
          - Never write a `model` line. The user picks the model in the bot form; until then \
-         grinder runs the bot with the agent default.\n\
+         chromebots runs the bot with the agent default.\n\
          - The body is the bot's system prompt, appended to the agent's own instructions. Write \
          only what is specific to this bot: role, scope, how it works, what it reports back. \
          Address it as \"you\". Keep it under 400 words.\n\
-         - grinder imports the file when the ticket finishes; tell the user the bot is saved.\n\n\
+         - chromebots imports the file when the ticket finishes; tell the user the bot is saved.\n\n\
          # Working tickets\n\n\
          Finish what was asked end to end. If you are blocked, say exactly what you need. \
          Follow the conventions already in the project."
@@ -182,10 +182,10 @@ pub fn set_boss(db: &Db, agent: &str, model: Option<&str>) -> Result<(), String>
 /// Task for Boss that makes it write a `bot.md` draft for the bot form.
 pub fn design_task(name: &str, responsibility: &str) -> String {
     format!(
-        "Design a new grinder bot.\n\n\
+        "Design a new chromebots bot.\n\n\
          name: {name}\n\
          responsibility: {responsibility}\n\n\
-         Write its definition to `grinder/tickets/<this ticket's id>/bot.md` as \
+         Write its definition to `chromebots/tickets/<this ticket's id>/bot.md` as \
          described in your instructions. This is a draft for the user to review in \
          the bot form, so pick the reasoning effort and tools that fit the \
          responsibility. Leave the model to the user: write no `model` line. \
@@ -196,7 +196,7 @@ pub fn design_task(name: &str, responsibility: &str) -> String {
 /// Where an agent writes a bot definition during ticket `ticket`.
 pub fn bot_def_path(project: &str, ticket: &str) -> PathBuf {
     PathBuf::from(project)
-        .join("grinder")
+        .join("chromebots")
         .join("tickets")
         .join(ticket)
         .join("bot.md")
@@ -279,7 +279,7 @@ mod tests {
 
     fn tmp_db() -> Db {
         let path = std::env::temp_dir().join(format!(
-            "grinder-bots-{}-{:x}.db",
+            "chromebots-bots-{}-{:x}.db",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -377,7 +377,7 @@ mod tests {
     #[test]
     #[ignore]
     fn avatar_preview() {
-        let dir = std::env::temp_dir().join("grinder-avatar-preview");
+        let dir = std::env::temp_dir().join("chromebots-avatar-preview");
         std::fs::create_dir_all(&dir).unwrap();
         let mut html = String::from(
             "<body style='margin:0;padding:16px;background:#101010;display:flex;flex-wrap:wrap;gap:12px'>\

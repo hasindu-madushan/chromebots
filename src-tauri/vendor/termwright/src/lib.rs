@@ -59,7 +59,7 @@
 //! - [`error`]: Error types
 //! - [`prelude`]: Convenient re-exports
 
-// patched for grinder: daemon module uses tokio Unix sockets, which do not compile on Windows. Core Terminal API untouched.
+// patched for chromebots: daemon module uses tokio Unix sockets, which do not compile on Windows. Core Terminal API untouched.
 pub mod error;
 pub mod info;
 pub mod input;

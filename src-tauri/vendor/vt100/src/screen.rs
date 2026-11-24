@@ -149,14 +149,14 @@ impl Screen {
         contents
     }
 
-    /// grinder addition: viewport plus everything that scrolled off into
+    /// chromebots addition: viewport plus everything that scrolled off into
     /// scrollback, newline-joined.
     #[must_use]
     pub fn full_contents(&self) -> String {
         self.grid().full_contents()
     }
 
-    /// grinder addition: like full_contents, each line paired with an
+    /// chromebots addition: like full_contents, each line paired with an
     /// "is italic" flag (pi renders reasoning in italics).
     #[must_use]
     pub fn full_rows_marked(&self) -> Vec<crate::grid::MarkedRow> {

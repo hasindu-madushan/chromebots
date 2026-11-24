@@ -66,17 +66,17 @@ impl Runners {
 }
 
 fn status_file(project: &str, ticket: &str) -> PathBuf {
-    PathBuf::from(project).join("grinder").join("tickets").join(ticket).join("status.md")
+    PathBuf::from(project).join("chromebots").join("tickets").join(ticket).join("status.md")
 }
 
 /// The wrapper prompt: task + instructions to report back via status.md.
 pub fn wrap_task(id: &str, title: &str, task: &str) -> String {
     format!(
-        "You are grinder agent working on ticket {id}: {title}\n\n\
+        "You are chromebots agent working on ticket {id}: {title}\n\n\
          # Task\n\n{task}\n\n\
          # Completion\n\n\
          When finished (or blocked, or if you cannot complete the task), write a \
-         markdown file to `grinder/tickets/{id}/status.md` with exactly this format:\n\n\
+         markdown file to `chromebots/tickets/{id}/status.md` with exactly this format:\n\n\
          ---\nstatus: done\n---\n\n\
          <your final response to the user, in markdown>\n\n\
          The status must be one of: done, blocked (you need input from the user), \
@@ -170,13 +170,13 @@ async fn send_and_wait(
             && last_nudge.elapsed() > std::time::Duration::from_secs(20)
         {
             last_nudge = tokio::time::Instant::now();
-            eprintln!("grinder: turn never started, nudging Enter");
+            eprintln!("chromebots: turn never started, nudging Enter");
             d.send_text("").await?;
         }
         if last_log.elapsed() >= std::time::Duration::from_secs(15) {
             last_log = tokio::time::Instant::now();
             eprintln!(
-                "grinder: ticket turn in progress (status={}, ctx={:?})",
+                "chromebots: ticket turn in progress (status={}, ctx={:?})",
                 s.status, s.context_pct
             );
         }
@@ -188,7 +188,7 @@ async fn run_ticket(id: String, db: Arc<Db>, cancel: Arc<AtomicBool>) {
     let t = match db.ticket(&id) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("grinder: run_ticket: {e}");
+            eprintln!("chromebots: run_ticket: {e}");
             return;
         }
     };
@@ -272,7 +272,7 @@ async fn run_ticket(id: String, db: Arc<Db>, cancel: Arc<AtomicBool>) {
             }
         }
         None => fail(
-            "agent finished but grinder/tickets/…/status.md was not written".to_string(),
+            "agent finished but chromebots/tickets/…/status.md was not written".to_string(),
             &db,
             &id,
         ),
@@ -346,7 +346,7 @@ mod tests {
 
     fn tmp_db() -> Db {
         let path = std::env::temp_dir().join(format!(
-            "grinder-launch-{}-{:x}.db",
+            "chromebots-launch-{}-{:x}.db",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -398,7 +398,7 @@ mod tests {
     fn prompt_contains_task_and_file_target() {
         let p = wrap_task("t1", "fix bug", "do the thing");
         assert!(p.contains("do the thing"));
-        assert!(p.contains("grinder/tickets/t1/status.md"));
+        assert!(p.contains("chromebots/tickets/t1/status.md"));
         assert!(p.contains("status: done"));
     }
 
@@ -423,7 +423,7 @@ mod tests {
     fn status_file_path() {
         let p = status_file("E:/proj", "t9");
         let s = p.to_string_lossy().replace('\\', "/");
-        assert_eq!(s, "E:/proj/grinder/tickets/t9/status.md");
+        assert_eq!(s, "E:/proj/chromebots/tickets/t9/status.md");
     }
 
     /// Full ticket e2e (costs one small LLM call). Run explicitly:
@@ -432,7 +432,7 @@ mod tests {
     #[ignore]
     async fn e2e_ticket_flow() {
         use crate::db::Db;
-        let dir = std::env::temp_dir().join("grinder-e2e-ticket");
+        let dir = std::env::temp_dir().join("chromebots-e2e-ticket");
         std::fs::create_dir_all(&dir).unwrap();
         let db = Arc::new(Db::open(&dir.join("test.db")).unwrap());
         let t = db
@@ -465,7 +465,7 @@ mod tests {
     #[ignore]
     async fn e2e_bot_design() {
         use crate::db::Db;
-        let dir = std::env::temp_dir().join("grinder-e2e-bot");
+        let dir = std::env::temp_dir().join("chromebots-e2e-bot");
         std::fs::create_dir_all(&dir).unwrap();
         let db = Arc::new(Db::open(&dir.join("test.db")).unwrap());
         let t = db

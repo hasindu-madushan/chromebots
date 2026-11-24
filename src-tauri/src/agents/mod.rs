@@ -2,7 +2,7 @@ pub mod pi;
 
 use serde::Serialize;
 
-/// Live driver state scraped from the agent TUI. This is ALL grinder
+/// Live driver state scraped from the agent TUI. This is ALL chromebots
 /// supports: status, model/reasoning, context size, turn-end, errors.
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct DriverState {
@@ -25,7 +25,7 @@ pub struct AgentInfo {
     pub note: String,
 }
 
-/// Static catalog of agents grinder knows about. Only pi is enabled.
+/// Static catalog of agents chromebots knows about. Only pi is enabled.
 pub fn catalog() -> Vec<AgentInfo> {
     let pi_installed = which::which("pi").is_ok();
     let soon = |id: &str, label: &str| AgentInfo {
