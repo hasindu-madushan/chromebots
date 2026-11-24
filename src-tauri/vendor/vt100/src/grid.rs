@@ -1,5 +1,21 @@
 use crate::term::BufWrite as _;
 
+/// grinder addition: a logical line with style flags used for scraping.
+#[derive(Clone, Debug)]
+pub struct MarkedRow {
+    pub text: String,
+    pub italic: bool,
+    pub red: bool,
+}
+
+fn is_red(c: crate::attrs::Color) -> bool {
+    match c {
+        crate::attrs::Color::Idx(1) | crate::attrs::Color::Idx(9) => true,
+        crate::attrs::Color::Rgb(r, g, b) => r as u16 * 2 > (g as u16 + b as u16) + 120 && r > 130,
+        _ => false,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Grid {
     size: Size,
@@ -222,20 +238,30 @@ impl Grid {
     /// with whether its visible cells contain a significant italic fraction
     /// (pi renders model reasoning in italics, but the span can reset at
     /// wrap/chunk boundaries, so any strong minority counts).
-    pub fn full_rows_marked(&self) -> Vec<(String, bool)> {
+    pub fn full_rows_marked(&self) -> Vec<MarkedRow> {
         let mut out = Vec::new();
         // vt100 semantics: row.wrapped() == true means this row continues
         // into the NEXT one (no newline after it) — buffer until the run ends
         let mut buf = String::new();
         let mut styled = 0usize;
+        let mut reds = 0usize;
         let mut total = 0usize;
-        let mut flush =
-            |out: &mut Vec<(String, bool)>, buf: &mut String, styled: &mut usize, total: &mut usize| {
-                let italic = *total > 0 && *styled * 4 >= *total; // >= 25% italic cells
-                out.push((std::mem::take(buf), italic));
-                *styled = 0;
-                *total = 0;
-            };
+        let flush = |out: &mut Vec<MarkedRow>,
+                         buf: &mut String,
+                         styled: &mut usize,
+                         reds: &mut usize,
+                         total: &mut usize| {
+            let italic = *total > 0 && *styled * 4 >= *total; // >= 25% italic cells
+            let red = *total > 0 && *reds * 2 >= *total; // >= 50% red cells
+            out.push(MarkedRow {
+                text: std::mem::take(buf),
+                italic,
+                red,
+            });
+            *styled = 0;
+            *reds = 0;
+            *total = 0;
+        };
         for row in self.scrollback.iter().chain(self.rows.iter()) {
             let mut text = String::new();
             row.write_contents(&mut text, 0, self.size.cols, false);
@@ -246,16 +272,19 @@ impl Grid {
                         if cell.italic() {
                             styled += 1;
                         }
+                        if is_red(cell.fgcolor()) {
+                            reds += 1;
+                        }
                     }
                 }
             }
             buf.push_str(if row.wrapped() { text.trim_end() } else { &text });
             if !row.wrapped() {
-                flush(&mut out, &mut buf, &mut styled, &mut total);
+                flush(&mut out, &mut buf, &mut styled, &mut reds, &mut total);
             }
         }
         if !buf.is_empty() {
-            flush(&mut out, &mut buf, &mut styled, &mut total);
+            flush(&mut out, &mut buf, &mut styled, &mut reds, &mut total);
         }
         out
     }

@@ -159,7 +159,7 @@ impl Screen {
     /// grinder addition: like full_contents, each line paired with an
     /// "is italic" flag (pi renders reasoning in italics).
     #[must_use]
-    pub fn full_rows_marked(&self) -> Vec<(String, bool)> {
+    pub fn full_rows_marked(&self) -> Vec<crate::grid::MarkedRow> {
         self.grid().full_rows_marked()
     }
 

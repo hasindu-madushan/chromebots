@@ -260,9 +260,9 @@ impl Terminal {
         parser.screen().full_contents()
     }
 
-    /// Like full_text, each line paired with an "is italic" flag (grinder
-    /// addition — pi renders model reasoning in italics).
-    pub async fn full_rows_marked(&self) -> Vec<(String, bool)> {
+    /// Like full_text, each line paired with italic/red flags (grinder
+    /// addition — pi renders reasoning in italics and errors in red).
+    pub async fn full_rows_marked(&self) -> Vec<vt100::MarkedRow> {
         let parser = self.parser.lock().await;
         parser.screen().full_rows_marked()
     }

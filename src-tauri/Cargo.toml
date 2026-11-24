@@ -20,6 +20,7 @@ regex = "1"
 which = "7"
 async-trait = "0.1"
 termwright = "0.2"
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 # termwright 0.2.0 vendor: its `daemon` module uses Unix sockets and does not
 # compile on Windows; vendored copy strips that module (core API untouched).

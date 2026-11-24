@@ -56,5 +56,6 @@ mod term;
 
 pub use attrs::Color;
 pub use cell::Cell;
+pub use grid::MarkedRow;
 pub use parser::Parser;
 pub use screen::{MouseProtocolEncoding, MouseProtocolMode, Screen};
